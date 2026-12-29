@@ -22,7 +22,8 @@ final class Events
         if (!$stream instanceof DashboardStreamQuery || !$stream->user instanceof User
             || !$stream->user->isCurrentUser() || Yii::$app->user->isGuest
             || $stream->channel !== StreamQuery::CHANNEL_DEFAULT
-            || !Yii::$app->user->impersonation->canAccessPrivateContent()) {
+            || !self::canExtendCurrentSession()
+            || ActivityQuery::interactionSchema() === null) {
             return;
         }
         // Do not replace custom/enterprise access filters whose semantics were not audited.
@@ -47,6 +48,26 @@ final class Events
         $stream->query()->leftJoin(['sa_activity' => $aggregate], 'sa_activity.content_id = content.id');
         $stream->removeFilterHandler(DashboardMemberStreamFilter::class);
         $stream->addFilterHandler(new SocialFilter(['nativeFilter' => $native]));
+    }
+
+    /** Native 1.19 protection; on 1.18 disable amplification for every impersonated session. */
+    public static function canExtendCurrentSession(): bool
+    {
+        $user = Yii::$app->user;
+        if (method_exists($user, 'getImpersonation')) {
+            $impersonation = $user->getImpersonation();
+            return is_object($impersonation) && method_exists($impersonation, 'canAccessPrivateContent')
+                && $impersonation->canAccessPrivateContent();
+        }
+        if (!$user->canGetProperty('isImpersonated')) {
+            return false;
+        }
+        if (!Yii::$app->has('session')) {
+            return Yii::$app instanceof \yii\console\Application;
+        }
+        // The legacy behavior stores the administrator under this session key.
+        // Check the marker too, even if the old behavior can no longer resolve the admin.
+        return !Yii::$app->session->has('impersonator') && !$user->isImpersonated;
     }
 
     public static function afterFetch($event): void

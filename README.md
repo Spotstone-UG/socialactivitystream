@@ -1,12 +1,12 @@
-# Social Activity Stream – MVP 1.0.1
+# Social Activity Stream – MVP 1.0.2
 
-Eigenständiges HumHub-Modul für **HumHub 1.19.6**. Der bestehende persönliche Dashboard-Stream zeigt zusätzlich zugängliche Originalbeiträge, auf die Freund:innen oder Personen, denen man folgt, reagiert haben oder die sie kommentiert haben. Profil- und Space-Streams bleiben unverändert.
+Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende persönliche Dashboard-Stream zeigt zusätzlich zugängliche Originalbeiträge, auf die Freund:innen oder Personen, denen man folgt, reagiert haben oder die sie kommentiert haben. Profil- und Space-Streams bleiben unverändert.
 
 ## Installation
 
-1. Testinstallation beziehungsweise Backup von HumHub vorbereiten. Dieses Modul wurde mit HumHub 1.19.6 getestet; andere Versionen sind nicht freigegeben.
+1. Testinstallation beziehungsweise Backup von HumHub vorbereiten. Dieses Modul wurde mit HumHub 1.18.6 und 1.19.6 getestet. Andere Zwischenversionen wurden nicht separat getestet.
 2. ZIP entpacken. Den enthaltenen Ordner `socialactivitystream` nach `protected/modules/` innerhalb der HumHub-Installation kopieren. Die Datei `protected/modules/socialactivitystream/module.json` muss direkt auf dieser Ebene liegen.
-3. In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
+3. Bei einem Update der fehlerhaften Version 1.0.1 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
    ```sh
    php yii module/enable socialactivitystream
    ```
@@ -28,7 +28,7 @@ Es gibt keine eigene Datenbankmigration, keine separate Stream-Ansicht und keine
 Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und – wenn das bestehende Modul vorhanden ist – `Media` und `LiveSession` aus `community\\videolibrary` vorgesehen. Unbekannte Drittanbieter-Inhaltstypen behalten ihr bisheriges natives Streamverhalten; vor einer zusätzlichen Verbreitung müssen ihre individuellen Zugriffsregeln geprüft werden. Der Erweiterungspunkt ist `ActivityQuery::contentTypes()` zusammen mit den zugehörigen SQL-Zugriffsbedingungen.
 
 - Alle sonstigen nativen Filter und die originale Bedingung des Standard-Dashboard-Member-Filters bleiben bestehen. Die neue OR-Verzweigung hat eigene, restriktive Sichtbarkeitsbedingungen.
-- Keine soziale Empfehlung für Gäste, fremde Benutzerperspektiven, eingeschränkte Impersonation, andere Streamkanäle, deaktivierte Akteure, private Inhalte ohne Berechtigung, blockierte Beziehungen, archivierte/gelöschte/ausgeblendete Entitäten oder Space-Mitgliedschaften mit ausgeblendeter Dashboard-Anzeige.
+- Keine soziale Empfehlung für Gäste, fremde Benutzerperspektiven, eingeschränkte Impersonation (1.19) bzw. jede Impersonation (1.18), andere Streamkanäle, deaktivierte Akteure, private Inhalte ohne Berechtigung, blockierte Beziehungen, archivierte/gelöschte/ausgeblendete Entitäten oder Space-Mitgliedschaften mit ausgeblendeter Dashboard-Anzeige.
 - Invisible/private Spaces brauchen für die zusätzliche Anzeige eine echte Mitgliedschaft; es wird nicht aufgrund eines fehlerhaft öffentlichen Content-Datensatzes empfohlen. Der Grund wird zusätzlich mit HumHubs Modell-Zugriffskontrolle geprüft. Nutzernamen werden HTML-escaped.
 - Bei einem vom Standard abweichenden Dashboard-Member-Filter oder registrierten benutzerdefinierten Sichtbarkeitshooks fällt das Modul auf die **unveränderte native** Streamabfrage zurück. Solche Konfigurationen benötigen eine eigene Sicherheitsprüfung.
 - PeerTube: Geplante und mediathek-exklusive Videos sind ausgeschlossen, selbst wenn der Content-Kanal einen veralteten Wert enthält, sofern die geprüfte Zeitplanstruktur vorhanden ist. Keine PeerTube-API-Aufrufe, keine Änderungen an Passwörtern oder Sichtbarkeit.
@@ -37,16 +37,22 @@ Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und �
 ## Architektur
 
 - `Events.php`: tatsächliche Erweiterungspunkte `DashboardStreamQuery::EVENT_BEFORE_FILTER` und `DashboardStreamAction::EVENT_AFTER_FETCH`.
-- `ActivityQuery.php`: lesende Datenbankprojektion über vorhandene Tabellen `like`, `comment`, `user_follow`, `user_friendship`, `space_membership`, `contentcontainer_blocked_users` und die Originalinhalte. Netzwerk, Zugriffe und Interaktionen werden live ausgewertet.
+- `ActivityQuery.php`: erkennt die vorhandene Interaktionsstruktur (1.18: Objektmodell und Objekt-ID; 1.19: Content-ID). Bei unbekanntem/unvollständigem Schema bleibt der native Stream unverändert. Lesende Datenbankprojektion über vorhandene Tabellen `like`, `comment`, `user_follow`, `user_friendship`, `space_membership`, `contentcontainer_blocked_users` und die Originalinhalte. Netzwerk, Zugriffe und Interaktionen werden live ausgewertet.
 - `SocialFilter.php`: bewahrt den nativen Member-Filter und ergänzt die geprüfte soziale Auswahl. Die Aggregation hat genau eine Zeile pro Content-ID.
 - `Cursor.php`: Keyset-Pagination mit dem effektiven Datum und Content-ID. Die ursprüngliche Zeit wird nicht überschrieben; bei einer nicht erkannten nativen Cursor-Struktur bleibt der native Stream unverändert.
 - `Reasons.php`: seitenweise gebündelte Anzeigegründe; HTML wird in das native Stream-Widget eingefügt und nicht als zusätzlicher Beitrag.
 
 Die SQL-Projektion verwendet vorhandene Indizes, ohne eine Fan-out-Tabelle zu füllen. Die 1.0.1 reduziert die Cursor-Abfrage auf die einzelne Anker-ID und aggregiert relevante Interaktionen vor den Inhalts-Zugriffschecks. Ein synthetischer Lasttest ist nachstehend dokumentiert. Wie bei einer dynamischen nativen Zeitsortierung kann eine Interaktion zwischen zwei Seiten die Reihenfolge verschieben; HumHub ersetzt bereits geladene Einträge mit gleicher Content-ID.
 
+## Änderungen in 1.0.2
+
+- Kompatibilitätsfix für HumHub 1.18.6: Likes und Kommentare werden über die ursprüngliche Modellklasse und Objekt-ID dem Originalbeitrag zugeordnet. Antworten auf Kommentare werden aufgelöst; Likes an Kommentaren werden nicht als Like am Beitrag ausgelegt.
+- Schutz bei älterem und neuerem Identitätswechsel; auf 1.18 werden soziale Empfehlungen während der Impersonation vollständig deaktiviert.
+- Kein Eingriff in HumHub-Core, keine eigene Datenbankmigration und keine Änderung der PeerTube-Sichtbarkeit.
+
 ## Tests
 
-Nur in einer **separaten, entbehrlichen Testinstallation** ausführen. Die Integrationstests erzeugen Testbenutzer, Beiträge, Interaktionen, Spaces, Änderungen an Testdaten und aktivieren Freundschaften. Sie sind nicht für den Produktivbetrieb geeignet. Vorausgesetzt sind PHP, ein installiertes HumHub 1.19.6 mit Datenbank und aktiviertem Modul.
+Nur in einer **separaten, entbehrlichen Testinstallation** ausführen. Die Integrationstests erzeugen Testbenutzer, Beiträge, Interaktionen, Spaces, Änderungen an Testdaten und aktivieren Freundschaften. Sie sind nicht für den Produktivbetrieb geeignet. Vorausgesetzt sind PHP, ein installiertes HumHub 1.18.6 oder 1.19.6 mit Datenbank und aktiviertem Modul.
 
 ```sh
 export HUMHUB_TEST_DISPOSABLE=1
@@ -84,7 +90,11 @@ node /pfad/zum/modul/tests/browser.cjs
 
 Der Browser-Test verwendet zwei disposable Konten, native Like-/Unlike- und Kommentaraktionen, Infinite Scroll und prüft die tatsächliche Weiterverbreitung. Externe Browseranfragen werden blockiert. Ein optionaler Screenshot bleibt lokal.
 
-### Synthetischer Lasttest
+### Ergebnis 1.0.2
+
+In separaten lokalen Testinstallationen mit MariaDB und PHP 8.4.27: HumHub 1.18.6 – 59 Integrationsprüfungen, 10 HTTP-Prüfungen (inklusive Deaktivierung) und 15 Chromium-Prüfungen bestanden; HumHub 1.19.6 – 58 Integrationsprüfungen und 10 HTTP-Prüfungen bestanden. Beide Integrationstests enthielten die PeerTube-Sichtbarkeitsregeln. Der Lasttest wurde für 1.0.2 nicht erneut durchgeführt; die historischen Messungen von 1.0.1 gelten nur für HumHub 1.19.6.
+
+### Synthetischer Lasttest (HumHub 1.19.6)
 
 ```sh
 php /pfad/zum/modul/tests/load.php

@@ -12,7 +12,7 @@ assert.ok(f.older?.length >= 25 && f.nextUsername && f.nextPassword, 'Browser fi
 const route = (r) => {const u = new URL(base); u.searchParams.set('r',r); return u.toString();};
 const check = (v,m) => {assert.ok(v,m); console.log('PASS:',m);};
 const idSel = (id) => '[data-stream-entry="1"][data-content-key="'+id+'"]';
-const allSel = '[data-stream-entry="1"][data-content-key]';
+const allSel = '.layout-content-container [data-stream-entry="1"][data-content-key]';
 (async() => {
     const browser = await chromium.launch({headless:true, ...(process.env.HUMHUB_TEST_CHROMIUM ? {executablePath:process.env.HUMHUB_TEST_CHROMIUM}: {})});
     const errors=[];
@@ -27,10 +27,16 @@ const allSel = '[data-stream-entry="1"][data-content-key]';
             p.on('pageerror', err => errors.push(String(err)));
             await p.goto(route('user/auth/login'),{waitUntil:'domcontentloaded'});
             await p.locator('#account-login-form input[name="Login[username]"]').fill(username);
-            await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('#account-login-form button[type=submit],#account-login-form input[type=submit]').first().click()]);
-            const pw=p.locator('form:has(input[type=password]) input[type=password]').first();
-            await pw.fill(password);
-            await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('form:has(input[type=password]) button[type=submit],form:has(input[type=password]) input[type=submit]').first().click()]);
+            const initialPassword=p.locator('#account-login-form input[type=password]');
+            if(await initialPassword.count()) {
+                await initialPassword.fill(password);
+                await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('#account-login-form button[type=submit],#account-login-form input[type=submit]').first().click()]);
+            } else {
+                await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('#account-login-form button[type=submit],#account-login-form input[type=submit]').first().click()]);
+                const pw=p.locator('form:has(input[type=password]) input[type=password]').first();
+                await pw.fill(password);
+                await Promise.all([p.waitForNavigation({waitUntil:'domcontentloaded'}),p.locator('form:has(input[type=password]) button[type=submit],form:has(input[type=password]) input[type=submit]').first().click()]);
+            }
             await p.waitForURL(/dashboard/);
             return {ctx,p};
         }
@@ -42,8 +48,9 @@ const allSel = '[data-stream-entry="1"][data-content-key]';
         check((await item.innerText()).includes('Original post'),'Original content remains visible');
         check(await p.locator(idSel(f.private)).count()===0,'Private original is not in the DOM');
         const initial=await p.locator(allSel).count();
-        const sentinel=p.locator('.stream-end').first();
-        await sentinel.scrollIntoViewIfNeeded();
+        // 1.18 also has a separate sidebar activity stream; target the actual dashboard stream.
+        const sentinel=p.locator('.layout-content-container .stream-end').first();
+        await sentinel.evaluate(el => el.scrollIntoView({block:'center'}));
         await p.waitForFunction(({sel,n})=>document.querySelectorAll(sel).length>n,{sel:allSel,n:initial},{timeout:20000});
         const keys=await p.locator(allSel).evaluateAll(els=>els.map(e=>e.getAttribute('data-content-key')));
         check(keys.length>initial,'Actual infinite-scroll loaded an additional page');

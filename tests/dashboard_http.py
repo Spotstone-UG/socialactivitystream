@@ -31,10 +31,16 @@ def form(response, selector):
     return f, target, {x['name']: x.get('value','') for x in f.select('input[type=hidden][name]')}
 f, action, data = form(r, '#account-login-form')
 data['Login[username]'] = fixture['username']
-r = session.post(action, data=data, timeout=30)
-f, action, data = form(r, 'form:has(input[type=password])')
-data[f.select_one('input[type=password]')['name']] = fixture['password']
-r = session.post(action, data=data, timeout=30)
+password_field = f.select_one('input[type=password]')
+if password_field is not None:
+    # HumHub 1.18 uses a single login form; 1.19 requests the password in a second step.
+    data[password_field['name']] = fixture['password']
+    r = session.post(action, data=data, timeout=30)
+else:
+    r = session.post(action, data=data, timeout=30)
+    f, action, data = form(r, 'form:has(input[type=password])')
+    data[f.select_one('input[type=password]')['name']] = fixture['password']
+    r = session.post(action, data=data, timeout=30)
 assert r.status_code == 200 and 'dashboard' in r.url, (r.status_code, r.url)
 
 def stream(**kwargs):

@@ -1,5 +1,5 @@
 <?php
-/** Only run against a disposable HumHub 1.19.6 installation. */
+/** Only run against disposable HumHub 1.18.6 or 1.19.6 installations. */
 $root = getenv('HUMHUB_TEST_ROOT');
 if (getenv('HUMHUB_TEST_DISPOSABLE') !== '1' || !$root || !($root = realpath($root))) {
     fwrite(STDERR, "A disposable HumHub installation is required.\n");
@@ -56,23 +56,38 @@ function post($container, User $author, string $label, string $at, int $visibili
 }
 function like($p, User $actor, string $at): Like {
     identity($actor);
-    $l = new Like(['content_id' => $p->content->id]);
+    $attributes = ActivityQuery::interactionSchema() === 'legacy'
+        ? ['object_model' => $p::class, 'object_id' => $p->id]
+        : ['content_id' => $p->content->id];
+    if ($p instanceof Comment && ActivityQuery::interactionSchema() === 'modern') {
+        $attributes['content_addon_record_id'] = \humhub\models\RecordMap::getId($p);
+    }
+    $l = new Like($attributes);
     if (!$l->save()) throw new RuntimeException(json_encode($l->errors));
     Like::updateAll(['created_at' => $at], ['id' => $l->id]);
     $l->refresh();
     return $l;
 }
-function comment(Post $p, User $actor, string $at): Comment {
+function comment($p, User $actor, string $at): Comment {
     identity($actor);
-    $c = new Comment(['content_id' => $p->content->id, 'message' => 'Fixture comment']);
+    $attributes = ActivityQuery::interactionSchema() === 'legacy'
+        ? ['object_model' => $p::class, 'object_id' => $p->id]
+        : ['content_id' => $p->content->id, 'parent_comment_id' => $p instanceof Comment ? $p->id : null];
+    $c = new Comment($attributes + ['message' => 'Fixture comment']);
     if (!$c->save()) throw new RuntimeException(json_encode($c->errors));
     Comment::updateAll(['created_at' => $at], ['id' => $c->id]);
     $c->refresh();
     return $c;
 }
+function dashboard(array $options): DashboardStreamQuery {
+    if (property_exists(DashboardStreamQuery::class, 'activity')) {
+        $options['activity'] = false;
+    }
+    return new DashboardStreamQuery($options);
+}
 function query(User $viewer, array $ids, string $sort = Stream::SORT_CREATED_AT, int $from = 0, int $to = 0, int $limit = 20): DashboardStreamQuery {
     identity($viewer);
-    $q = new DashboardStreamQuery(['user' => $viewer, 'sort' => $sort, 'from' => $from, 'to' => $to, 'limit' => $limit, 'includes' => [Post::class]]);
+    $q = dashboard(['user' => $viewer, 'sort' => $sort, 'from' => $from, 'to' => $to, 'limit' => $limit, 'includes' => [Post::class]]);
     $q->query()->andWhere(['content.id' => $ids]);
     return $q;
 }
@@ -80,6 +95,8 @@ function result(User $viewer, array $ids, string $sort = Stream::SORT_CREATED_AT
     return array_map(static fn($c) => (int)$c->id, query($viewer, $ids, $sort, $from, $to, $limit)->all());
 }
 check($app->hasModule('socialactivitystream'), 'Module enabled');
+check(in_array(ActivityQuery::interactionSchema(), ['legacy', 'modern'], true), 'Known interaction schema detected');
+
 $app->getModule('friendship')->settings->set('enable', 1);
 $app->getModule('dashboard')->autoIncludeProfilePosts = null;
 $admin = User::findOne(['username' => 'admin']);
@@ -109,6 +126,15 @@ $l->delete();
 check(result($c, $ids) === [$id, $nid], 'Comment alone still distributes');
 $cm->delete();
 check(result($c, $ids) === [$nid], 'Deleting last interaction removes additional display');
+$parentComment = comment($p, $x, '2026-01-04 10:00:00');
+$commentLike = like($parentComment, $b, '2026-01-04 11:00:00');
+check(result($c, $ids) === [$nid] && !Reasons::forPage($c, [$id]), 'Like on comment is not a like on original');
+$commentLike->delete();
+$reply = comment($parentComment, $b, '2026-01-04 12:00:00');
+check(result($c, $ids) === [$id, $nid] && isset(Reasons::forPage($c, [$id])[$id]), 'Reply resolves the original post');
+$reply->delete();
+$parentComment->delete();
+check(result($c, $ids) === [$nid], 'Deleting reply removes amplification');
 $l = like($p, $b, '2026-01-05 10:00:00');
 $b->unfollow($c);
 check(result($c, $ids) === [$nid], 'Unfollow removes additional display');
@@ -176,7 +202,7 @@ check(result($c, [$id, $nid, $tid], Stream::SORT_CREATED_AT, $id, 0, 1) === [$ni
 $tl->delete();
 $other->delete();
 $x->unfollow($c);
-User::updateAll(['status' => User::STATUS_DEACTIVATED], ['id' => $b->id]);
+User::updateAll(['status' => User::STATUS_DISABLED], ['id' => $b->id]);
 check(result($c, $ids) === [$nid] && !Reasons::forPage($c, [$id]), 'Deactivated actor cannot amplify');
 User::updateAll(['status' => User::STATUS_ENABLED], ['id' => $b->id]);
 User::updateAll(['visibility' => User::VISIBILITY_HIDDEN], ['id' => $b->id]);
@@ -202,7 +228,7 @@ if (Yii::$app->hasModule('peertube')) {
     $ml = like($media, $b, '2026-01-05 10:00:00');
     $read = static function() use ($c, $mid): array {
         identity($c);
-        $q = new DashboardStreamQuery(['user' => $c]);
+        $q = dashboard(['user' => $c]);
         $q->query()->andWhere(['content.id' => $mid]);
         return array_map(static fn($v)=>(int)$v->id,$q->all());
     };

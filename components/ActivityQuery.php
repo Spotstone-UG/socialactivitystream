@@ -1,6 +1,7 @@
 <?php
 namespace community\socialactivitystream\components;
 
+use humhub\modules\comment\models\Comment;
 use humhub\modules\content\models\Content;
 use humhub\modules\content\models\ContentContainerBlockedUsers;
 use humhub\modules\friendship\models\Friendship;
@@ -60,21 +61,80 @@ final class ActivityQuery
             ->andWhere(['not in', 'actor.id', $viewer->getBlockedUserIds()]);
     }
 
+    /** Select only a complete, known interaction schema; incomplete migrations fall back to native. */
+    public static function interactionSchema(): ?string
+    {
+        $like = Yii::$app->db->getTableSchema('like');
+        $comment = Yii::$app->db->getTableSchema('comment');
+        if (!$like || !$comment) {
+            return null;
+        }
+        $has = static fn($table, array $columns): bool => !array_diff($columns, array_keys($table->columns));
+        if (!$has($like, ['created_by', 'created_at']) || !$has($comment, ['id', 'created_by', 'created_at'])) {
+            return null;
+        }
+        if ($has($like, ['content_id', 'content_addon_record_id']) && $has($comment, ['content_id', 'parent_comment_id'])
+            && !isset($like->columns['object_model']) && !isset($like->columns['object_id'])
+            && !isset($comment->columns['object_model']) && !isset($comment->columns['object_id'])) {
+            return 'modern';
+        }
+        if (!isset($like->columns['content_id']) && !isset($comment->columns['content_id'])
+            && !isset($like->columns['content_addon_record_id']) && !isset($comment->columns['parent_comment_id'])
+            && $has($like, ['object_model', 'object_id']) && $has($comment, ['object_model', 'object_id'])) {
+            return 'legacy';
+        }
+        return null;
+    }
+
     public static function interactions(User $viewer, ?array $contentIds = null): Query
     {
-        // Resolve the current network once. The existing created_by indices can
-        // then be used directly on the two interaction tables instead of
-        // repeatedly evaluating relationship predicates per interaction.
-        $network = self::network($viewer)->column();
-        $like = (new Query())->select(['content_id', 'actor_id' => 'created_by', 'activity_at' => 'created_at', 'kind' => new Expression("'like'")])
-            ->from('like')->where(['content_addon_record_id' => null])->andWhere(['in', 'created_by', $network]);
-        $comment = (new Query())->select(['content_id', 'actor_id' => 'created_by', 'activity_at' => 'created_at', 'kind' => new Expression("'comment'")])
-            ->from('comment')->where(['in', 'created_by', $network]);
-        if ($contentIds !== null) {
-            $like->andWhere(['in', 'content_id', $contentIds]);
-            $comment->andWhere(['in', 'content_id', $contentIds]);
+        // Resolve the current network once and use existing actor indices.
+        $schema = self::interactionSchema();
+        if ($schema === null) {
+            return (new Query())->select(['content_id' => 'id', 'actor_id' => 'created_by',
+                'activity_at' => 'created_at', 'kind' => new Expression("'comment'")])->from('content')->where('1=0');
         }
-        return $like->union($comment, true);
+        $network = self::network($viewer)->column();
+        if ($schema === 'modern') {
+            $like = (new Query())->select(['content_id', 'actor_id' => 'created_by', 'activity_at' => 'created_at', 'kind' => new Expression("'like'")])
+                ->from('like')->where(['content_addon_record_id' => null])->andWhere(['in', 'created_by', $network]);
+            $comment = (new Query())->select(['content_id', 'actor_id' => 'created_by', 'activity_at' => 'created_at', 'kind' => new Expression("'comment'")])
+                ->from('comment')->where(['in', 'created_by', $network]);
+            if ($contentIds !== null) {
+                $like->andWhere(['in', 'content_id', $contentIds]);
+                $comment->andWhere(['in', 'content_id', $contentIds]);
+            }
+            return $like->union($comment, true);
+        }
+
+        // HumHub 1.18 stores the source model and primary key rather than content.id.
+        // Match both fields: equal IDs in unrelated tables must never amplify a post.
+        $direct = static function (string $table, string $kind) use ($network, $contentIds): Query {
+            $q = (new Query())->select(['content_id' => 'origin.id', 'actor_id' => 'interaction.created_by',
+                'activity_at' => 'interaction.created_at', 'kind' => new Expression("'" . $kind . "'")])
+                ->from(['interaction' => $table])
+                ->innerJoin(['origin' => 'content'], 'origin.object_model = interaction.object_model AND origin.object_id = interaction.object_id')
+                ->where(['in', 'interaction.created_by', $network])
+                ->andWhere(['in', 'origin.object_model', self::contentTypes()]);
+            if ($contentIds !== null) {
+                $q->andWhere(['in', 'origin.id', $contentIds]);
+            }
+            return $q;
+        };
+        // Replies point at a comment, not at the post. Resolve the parent once,
+        // like HumHub's 1.19 migration does; do not treat likes of comments as post likes.
+        $reply = (new Query())->select(['content_id' => 'origin.id', 'actor_id' => 'reply.created_by',
+            'activity_at' => 'reply.created_at', 'kind' => new Expression("'comment'")])
+            ->from(['reply' => 'comment'])
+            ->innerJoin(['parent' => 'comment'], 'parent.id = reply.object_id')
+            ->innerJoin(['origin' => 'content'], 'origin.object_model = parent.object_model AND origin.object_id = parent.object_id')
+            ->where(['reply.object_model' => Comment::class])
+            ->andWhere(['in', 'reply.created_by', $network])
+            ->andWhere(['in', 'origin.object_model', self::contentTypes()]);
+        if ($contentIds !== null) {
+            $reply->andWhere(['in', 'origin.id', $contentIds]);
+        }
+        return $direct('like', 'like')->union($direct('comment', 'comment'), true)->union($reply, true);
     }
 
     /**

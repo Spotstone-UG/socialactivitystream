@@ -1,4 +1,4 @@
-# Social Activity Stream – MVP 1.0.2
+# Social Activity Stream – MVP 1.0.3
 
 Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende persönliche Dashboard-Stream zeigt zusätzlich zugängliche Originalbeiträge, auf die Freund:innen oder Personen, denen man folgt, reagiert haben oder die sie kommentiert haben. Profil- und Space-Streams bleiben unverändert.
 
@@ -6,7 +6,7 @@ Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende p
 
 1. Testinstallation beziehungsweise Backup von HumHub vorbereiten. Dieses Modul wurde mit HumHub 1.18.6 und 1.19.6 getestet. Andere Zwischenversionen wurden nicht separat getestet.
 2. ZIP entpacken. Den enthaltenen Ordner `socialactivitystream` nach `protected/modules/` innerhalb der HumHub-Installation kopieren. Die Datei `protected/modules/socialactivitystream/module.json` muss direkt auf dieser Ebene liegen.
-3. Bei einem Update der fehlerhaften Version 1.0.1 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
+3. Bei einem Update der fehlerhaften Version 1.0.1 oder 1.0.2 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
    ```sh
    php yii module/enable socialactivitystream
    ```
@@ -28,7 +28,7 @@ Es gibt keine eigene Datenbankmigration, keine separate Stream-Ansicht und keine
 Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und – wenn das bestehende Modul vorhanden ist – `Media` und `LiveSession` aus `community\\videolibrary` vorgesehen. Unbekannte Drittanbieter-Inhaltstypen behalten ihr bisheriges natives Streamverhalten; vor einer zusätzlichen Verbreitung müssen ihre individuellen Zugriffsregeln geprüft werden. Der Erweiterungspunkt ist `ActivityQuery::contentTypes()` zusammen mit den zugehörigen SQL-Zugriffsbedingungen.
 
 - Alle sonstigen nativen Filter und die originale Bedingung des Standard-Dashboard-Member-Filters bleiben bestehen. Die neue OR-Verzweigung hat eigene, restriktive Sichtbarkeitsbedingungen.
-- Keine soziale Empfehlung für Gäste, fremde Benutzerperspektiven, eingeschränkte Impersonation (1.19) bzw. jede Impersonation (1.18), andere Streamkanäle, deaktivierte Akteure, private Inhalte ohne Berechtigung, blockierte Beziehungen, archivierte/gelöschte/ausgeblendete Entitäten oder Space-Mitgliedschaften mit ausgeblendeter Dashboard-Anzeige.
+- Keine soziale Empfehlung für Gäste, fremde Benutzerperspektiven, durch HumHub eingeschränkte Impersonation (1.19) bzw. ungültige Impersonation (1.18), andere Streamkanäle, deaktivierte Akteure, private Inhalte ohne Berechtigung, blockierte Beziehungen, archivierte/gelöschte/ausgeblendete Entitäten oder Space-Mitgliedschaften mit ausgeblendeter Dashboard-Anzeige.
 - Invisible/private Spaces brauchen für die zusätzliche Anzeige eine echte Mitgliedschaft; es wird nicht aufgrund eines fehlerhaft öffentlichen Content-Datensatzes empfohlen. Der Grund wird zusätzlich mit HumHubs Modell-Zugriffskontrolle geprüft. Nutzernamen werden HTML-escaped.
 - Bei einem vom Standard abweichenden Dashboard-Member-Filter oder registrierten benutzerdefinierten Sichtbarkeitshooks fällt das Modul auf die **unveränderte native** Streamabfrage zurück. Solche Konfigurationen benötigen eine eigene Sicherheitsprüfung.
 - PeerTube: Geplante und mediathek-exklusive Videos sind ausgeschlossen, selbst wenn der Content-Kanal einen veralteten Wert enthält, sofern die geprüfte Zeitplanstruktur vorhanden ist. Keine PeerTube-API-Aufrufe, keine Änderungen an Passwörtern oder Sichtbarkeit.
@@ -43,6 +43,12 @@ Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und �
 - `Reasons.php`: seitenweise gebündelte Anzeigegründe; HTML wird in das native Stream-Widget eingefügt und nicht als zusätzlicher Beitrag.
 
 Die SQL-Projektion verwendet vorhandene Indizes, ohne eine Fan-out-Tabelle zu füllen. Die 1.0.1 reduziert die Cursor-Abfrage auf die einzelne Anker-ID und aggregiert relevante Interaktionen vor den Inhalts-Zugriffschecks. Ein synthetischer Lasttest ist nachstehend dokumentiert. Wie bei einer dynamischen nativen Zeitsortierung kann eine Interaktion zwischen zwei Seiten die Reihenfolge verschieben; HumHub ersetzt bereits geladene Einträge mit gleicher Content-ID.
+
+## Änderungen in 1.0.3
+
+- HumHub 1.18.6: Eine gültige administrative Identitätsübernahme unterstützt den Social Activity Stream. Der Administrator wird nur zur Prüfung der weiterhin gültigen Identitätsübernahme herangezogen; Beitragsauswahl, Netzwerk und Anzeigegründe werden ausschließlich für die aktuell übernommene Benutzeridentität berechnet.
+- Ungültige Identitätsübernahmen bleiben von der zusätzlichen Verbreitung ausgeschlossen. Die native HumHub-1.19-Impersonation-Richtlinie bleibt unverändert.
+- Keine zusätzlichen Zugriffsrechte, keine Datenbankmigration und keine Änderung der PeerTube-Sichtbarkeit.
 
 ## Änderungen in 1.0.2
 
@@ -89,6 +95,23 @@ node /pfad/zum/modul/tests/browser.cjs
 ```
 
 Der Browser-Test verwendet zwei disposable Konten, native Like-/Unlike- und Kommentaraktionen, Infinite Scroll und prüft die tatsächliche Weiterverbreitung. Externe Browseranfragen werden blockiert. Ein optionaler Screenshot bleibt lokal.
+
+### Administrativer Identitätswechsel (HumHub 1.18.6)
+
+In einer entbehrlichen HumHub-1.18.6-Instanz mit aktiviertem Modul:
+
+```sh
+export HUMHUB_TEST_IMPERSONATION=1
+export HUMHUB_TEST_HTTP_FIXTURE=/tmp/social-impersonation-fixture.json
+php /pfad/zum/modul/tests/integration.php
+# Lokalen PHP-Testserver wie oben starten; separat:
+python3 /pfad/zum/modul/tests/impersonation_http.py
+rm -f "$HUMHUB_TEST_HTTP_FIXTURE"
+```
+
+Der Test erzeugt einen temporären Administrator und separate Testkonten. Er meldet sich direkt an, wechselt über HumHubs echten administrativen Endpunkt zur Testidentität und vergleicht Beiträge, Anzeigegründe, Netzwerk und private Space-Berechtigungen. Bei installiertem PeerTube-Modul wird auch ein stream-veröffentlichtes Testvideo geprüft.
+
+**Ergebnis 1.0.3:** 62 Integrationsprüfungen und 14 HTTP-Prüfungen zur Identitätsübernahme unter HumHub 1.18.6, einschließlich PeerTube-Video und Rückkehr zur Administratoridentität; 57 Integrationsprüfungen unter HumHub 1.19.6 bestanden. Keine reale PeerTube-Wiedergabe und keine Produktivinstallation.
 
 ### Ergebnis 1.0.2
 

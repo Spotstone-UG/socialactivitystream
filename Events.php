@@ -50,7 +50,7 @@ final class Events
         $stream->addFilterHandler(new SocialFilter(['nativeFilter' => $native]));
     }
 
-    /** Native 1.19 protection; on 1.18 disable amplification for every impersonated session. */
+    /** Honor the native impersonation policy; verify legacy impersonations without changing the viewer. */
     public static function canExtendCurrentSession(): bool
     {
         $user = Yii::$app->user;
@@ -65,9 +65,24 @@ final class Events
         if (!Yii::$app->has('session')) {
             return Yii::$app instanceof \yii\console\Application;
         }
-        // The legacy behavior stores the administrator under this session key.
-        // Check the marker too, even if the old behavior can no longer resolve the admin.
-        return !Yii::$app->session->has('impersonator') && !$user->isImpersonated;
+        if (!Yii::$app->session->has('impersonator')) {
+            return !$user->isImpersonated;
+        }
+
+        // HumHub 1.18 stores the impersonating administrator in the session.
+        // Only a valid, still authorized impersonation may enable the extension.
+        // The administrator is used solely to validate the session, never as the
+        // viewer or as a source of content permissions/network relationships.
+        if (!$user->canGetProperty('impersonator')) {
+            return false;
+        }
+        $target = $user->getIdentity();
+        $original = $user->impersonator;
+        if (!$target instanceof User || !$original instanceof User) {
+            return false;
+        }
+        $admin = User::findOne(['id' => $original->id, 'status' => User::STATUS_ENABLED]);
+        return $admin !== null && $admin->canImpersonate($target);
     }
 
     public static function afterFetch($event): void

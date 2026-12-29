@@ -254,6 +254,42 @@ if ($fixture = getenv('HUMHUB_TEST_HTTP_FIXTURE')) {
     $password->setPassword($pw);
     check($password->save(), 'Disposable web login created');
     $webFixture = ['username'=>$c->username,'password'=>$pw,'post'=>$id,'native'=>$nid,'private'=>$sid,'actor'=>$b->displayName];
+    if (getenv('HUMHUB_TEST_IMPERSONATION') === '1') {
+        check(ActivityQuery::interactionSchema() === 'legacy', 'Legacy impersonation fixture');
+        identity($admin);
+        $impAdmin = person('impadmin');
+        check(\humhub\modules\user\models\Group::getAdminGroup()->addUser($impAdmin), 'Disposable impersonating admin created');
+        $impPassword = new \humhub\modules\user\models\Password(['user_id' => $impAdmin->id]);
+        $impPw = bin2hex(random_bytes(18));
+        $impPassword->setPassword($impPw);
+        check($impPassword->save(), 'Disposable admin login created');
+        // Admin has a relationship and private Space membership that the viewer does not.
+        $x->follow($impAdmin, false);
+        $b->follow($impAdmin, false);
+        $s->addMember($impAdmin->id, 1, true);
+        $adminOnly = post($a, $a, 'Admin network only', '2026-01-01 10:00:00');
+        like($adminOnly, $x, '2026-01-05 11:00:00');
+
+        identity($admin);
+        $allowedSpace = new Space(['name' => 'Allowed fixture '.bin2hex(random_bytes(4)),
+            'visibility' => Space::VISIBILITY_NONE, 'join_policy' => Space::JOIN_POLICY_NONE]);
+        check($allowedSpace->save(), 'Second private Space created');
+        foreach ([$a, $b, $c] as $member) {
+            $allowedSpace->addMember($member->id, 1, true);
+        }
+        $allowed = post($allowedSpace, $a, 'Viewer authorized private post', '2026-01-01 10:00:00', Content::VISIBILITY_PRIVATE);
+        like($allowed, $b, '2026-01-05 11:00:00');
+        $webFixture += [
+            'adminUsername' => $impAdmin->username, 'adminPassword' => $impPw, 'viewerId' => $c->id,
+            'adminOnly' => $adminOnly->content->id, 'allowedPrivate' => $allowed->content->id,
+        ];
+        if (isset($mid)) {
+            // Restore the synthetic media after the schedule/mediathek denial checks.
+            $mediaClass::updateAll(['publish_to_stream' => 1, 'stream_scheduled_at' => null], ['id' => $media->id]);
+            Content::updateAll(['stream_channel' => 'default'], ['id' => $mid]);
+            $webFixture['video'] = $mid;
+        }
+    }
     if (getenv('HUMHUB_TEST_BROWSER') === '1') {
         // Older original posts force the real infinite-scroll pagination to request further pages.
         $older = [];

@@ -6,10 +6,12 @@ use humhub\modules\content\models\Content;
 use humhub\modules\content\models\ContentContainerBlockedUsers;
 use humhub\modules\friendship\models\Friendship;
 use humhub\modules\post\models\Post;
+use humhub\modules\space\components\ActiveQuerySpace;
 use humhub\modules\space\models\Membership;
 use humhub\modules\space\models\Space;
 use humhub\modules\user\models\User;
 use Yii;
+use yii\base\Event;
 use yii\db\Expression;
 use yii\db\Query;
 
@@ -162,6 +164,18 @@ final class ActivityQuery
             ['in', 'c.visibility', [Content::VISIBILITY_PRIVATE, Content::VISIBILITY_PUBLIC]],
             ['not exists', $muted],
         ];
+        // A space-directory hook must not disable profile recommendations. Run
+        // registered space visibility extensions through HumHub's actual query
+        // and intersect their result with our existing restrictive space rules.
+        if (Event::hasHandlers(ActiveQuerySpace::class, ActiveQuerySpace::EVENT_CHECK_VISIBILITY)) {
+            if ($viewer->isCurrentUser()) {
+                $visibleSpaces = Space::find()->visible($viewer)->select('space.id');
+                $space[] = ['in', 'sc.id', $visibleSpaces];
+            } else {
+                // Hooks may consult the current session instead of an explicit viewer.
+                $space[] = '1=0';
+            }
+        }
         $types = self::contentTypes();
         // Missing original records cannot be amplified (including orphaned content rows).
         $existing = ['or'];

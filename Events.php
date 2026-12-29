@@ -12,7 +12,6 @@ use humhub\modules\user\models\User;
 use Yii;
 use yii\base\Event;
 use humhub\modules\user\components\ActiveQueryUser;
-use humhub\modules\space\components\ActiveQuerySpace;
 
 final class Events
 {
@@ -30,11 +29,10 @@ final class Events
         if (Yii::$app->getModule('dashboard')->memberFilterClass !== DashboardMemberStreamFilter::class) {
             return;
         }
-        // Custom visibility extensions cannot safely be translated into the SQL branch.
-        // Fall back to the entirely native stream rather than guess their semantics.
+        // Unknown user visibility extensions still require a native-only fallback.
+        // Space visibility extensions are applied to the space branch by ActivityQuery.
         if (Event::hasHandlers(User::class, User::EVENT_CHECK_VISIBILITY)
-            || Event::hasHandlers(ActiveQueryUser::class, ActiveQueryUser::EVENT_CHECK_VISIBILITY)
-            || Event::hasHandlers(ActiveQuerySpace::class, ActiveQuerySpace::EVENT_CHECK_VISIBILITY)) {
+            || Event::hasHandlers(ActiveQueryUser::class, ActiveQueryUser::EVENT_CHECK_VISIBILITY)) {
             return;
         }
         $native = $stream->getFilterHandler(DashboardMemberStreamFilter::class);

@@ -1,4 +1,4 @@
-# Social Activity Stream – MVP 1.0.3
+# Social Activity Stream – MVP 1.0.4
 
 Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende persönliche Dashboard-Stream zeigt zusätzlich zugängliche Originalbeiträge, auf die Freund:innen oder Personen, denen man folgt, reagiert haben oder die sie kommentiert haben. Profil- und Space-Streams bleiben unverändert.
 
@@ -6,7 +6,7 @@ Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende p
 
 1. Testinstallation beziehungsweise Backup von HumHub vorbereiten. Dieses Modul wurde mit HumHub 1.18.6 und 1.19.6 getestet. Andere Zwischenversionen wurden nicht separat getestet.
 2. ZIP entpacken. Den enthaltenen Ordner `socialactivitystream` nach `protected/modules/` innerhalb der HumHub-Installation kopieren. Die Datei `protected/modules/socialactivitystream/module.json` muss direkt auf dieser Ebene liegen.
-3. Bei einem Update der fehlerhaften Version 1.0.1 oder 1.0.2 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
+3. Bei einem Update der Version 1.0.1, 1.0.2 oder 1.0.3 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
    ```sh
    php yii module/enable socialactivitystream
    ```
@@ -30,7 +30,7 @@ Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und �
 - Alle sonstigen nativen Filter und die originale Bedingung des Standard-Dashboard-Member-Filters bleiben bestehen. Die neue OR-Verzweigung hat eigene, restriktive Sichtbarkeitsbedingungen.
 - Keine soziale Empfehlung für Gäste, fremde Benutzerperspektiven, durch HumHub eingeschränkte Impersonation (1.19) bzw. ungültige Impersonation (1.18), andere Streamkanäle, deaktivierte Akteure, private Inhalte ohne Berechtigung, blockierte Beziehungen, archivierte/gelöschte/ausgeblendete Entitäten oder Space-Mitgliedschaften mit ausgeblendeter Dashboard-Anzeige.
 - Invisible/private Spaces brauchen für die zusätzliche Anzeige eine echte Mitgliedschaft; es wird nicht aufgrund eines fehlerhaft öffentlichen Content-Datensatzes empfohlen. Der Grund wird zusätzlich mit HumHubs Modell-Zugriffskontrolle geprüft. Nutzernamen werden HTML-escaped.
-- Bei einem vom Standard abweichenden Dashboard-Member-Filter oder registrierten benutzerdefinierten Sichtbarkeitshooks fällt das Modul auf die **unveränderte native** Streamabfrage zurück. Solche Konfigurationen benötigen eine eigene Sicherheitsprüfung.
+- Bei einem vom Standard abweichenden Dashboard-Member-Filter oder benutzerdefinierten Benutzer-Sichtbarkeitshooks fällt das Modul auf die **unveränderte native** Streamabfrage zurück. Registrierte Space-Sichtbarkeitshooks werden über HumHubs `Space::find()->visible($viewer)` ausgewertet und zusätzlich mit den restriktiven Space-Regeln des Moduls verknüpft. Profilbeiträge sind von Space-Verzeichnis-Hooks nicht betroffen.
 - PeerTube: Geplante und mediathek-exklusive Videos sind ausgeschlossen, selbst wenn der Content-Kanal einen veralteten Wert enthält, sofern die geprüfte Zeitplanstruktur vorhanden ist. Keine PeerTube-API-Aufrufe, keine Änderungen an Passwörtern oder Sichtbarkeit.
 - Keine KI, Profilbildung, Gewichtung, Reichweitenstatistik oder persistenten sozialen Empfehlungen.
 
@@ -43,6 +43,13 @@ Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und �
 - `Reasons.php`: seitenweise gebündelte Anzeigegründe; HTML wird in das native Stream-Widget eingefügt und nicht als zusätzlicher Beitrag.
 
 Die SQL-Projektion verwendet vorhandene Indizes, ohne eine Fan-out-Tabelle zu füllen. Die 1.0.1 reduziert die Cursor-Abfrage auf die einzelne Anker-ID und aggregiert relevante Interaktionen vor den Inhalts-Zugriffschecks. Ein synthetischer Lasttest ist nachstehend dokumentiert. Wie bei einer dynamischen nativen Zeitsortierung kann eine Interaktion zwischen zwei Seiten die Reihenfolge verschieben; HumHub ersetzt bereits geladene Einträge mit gleicher Content-ID.
+
+## Änderungen in 1.0.4
+
+- Ein registrierter Space-Verzeichnis-Hook allein deaktiviert die soziale Verbreitung nicht mehr. Insbesondere registriert Sociocratic Governance 0.6.7 einen Hook, der nur `SpaceDirectoryQuery` filtert.
+- Benutzerdefinierte Space-Sichtbarkeit bleibt eine zusätzliche Bedingung für die soziale Auswahl von Space-Beiträgen und deren Anzeigegründen. Sicherheitsfallbacks für unbekannte Benutzer- und Dashboard-Filter bleiben erhalten.
+- Getestet mit einer Nachbildung des registrierten Verzeichnis-Hooks und einem zusätzlichen Space-Zugriffshook; keine Installation des vollständigen Governance-Moduls im Testsystem.
+- 69 Integrationsprüfungen und 14 Impersonation-HTTP-Prüfungen auf HumHub 1.18.6 sowie 64 Integrationsprüfungen auf 1.19.6 bestanden. Keine Produktivinstallation.
 
 ## Änderungen in 1.0.3
 

@@ -2,6 +2,6 @@
   "id": "socialactivitystream",
   "name": "Social Activity Stream",
   "description": "Extends the existing dashboard stream with permitted posts interacted with by friends and followed users.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "humhub": {"minVersion": "1.18.6", "maxVersion": "1.19.6"}
 }

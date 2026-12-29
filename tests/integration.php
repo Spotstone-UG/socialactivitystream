@@ -248,6 +248,44 @@ $callback = static function($event): void {};
 check(result($c, $ids) === [$nid], 'Custom visibility hook disables social extension, native access remains');
 \yii\base\Event::off(User::class, User::EVENT_CHECK_VISIBILITY, $callback);
 check(result($c, $ids) === [$id, $nid], 'Native extension restored when custom hook removed');
+// Governance 0.6.7 registers a space visibility event but only acts on
+// SpaceDirectoryQuery. Its presence must not disable the dashboard extension.
+$spaceQueryClass = \humhub\modules\space\components\ActiveQuerySpace::class;
+$spaceVisibilityEvent = $spaceQueryClass::EVENT_CHECK_VISIBILITY;
+$directoryOnly = static function($event): void {
+    if (!$event->sender instanceof \humhub\modules\space\components\SpaceDirectoryQuery) {
+        return;
+    }
+    $event->query->andWhere('1=0');
+};
+\yii\base\Event::on($spaceQueryClass, $spaceVisibilityEvent, $directoryOnly);
+check(result($c, $ids) === [$id, $nid] && isset(Reasons::forPage($c, [$id])[$id]),
+    'Registered directory-only space hook preserves profile recommendations');
+if (isset($mid)) {
+    $mediaClass::updateAll(['publish_to_stream' => 1, 'stream_scheduled_at' => null], ['id' => $media->id]);
+    Content::updateAll(['stream_channel' => 'default'], ['id' => $mid]);
+    check($read() === [$mid] && isset(Reasons::forPage($c, [$mid])[$mid]),
+        'Registered directory-only space hook preserves PeerTube recommendations');
+}
+identity($admin);
+$publicSpace = new Space(['name' => 'Public fixture '.bin2hex(random_bytes(4)),
+    'visibility' => Space::VISIBILITY_REGISTERED_ONLY]);
+check($publicSpace->save(), 'Public space fixture for custom visibility');
+$publicSpace->addMember($a->id, 1, true); $publicSpace->addMember($b->id, 1, true);
+$spacePost = post($publicSpace, $a, 'Public space hook fixture', '2026-01-01 10:00:00');
+$spacePostId = (int)$spacePost->content->id;
+like($spacePost, $b, '2026-01-05 10:00:00');
+check(result($c, [$spacePostId]) === [$spacePostId], 'Directory-only hook leaves otherwise eligible space content visible');
+$restrictSpace = static function($event) use ($publicSpace): void {
+    $event->query->andWhere(['<>', 'space.id', $publicSpace->id]);
+};
+\yii\base\Event::on($spaceQueryClass, $spaceVisibilityEvent, $restrictSpace);
+check(result($c, [$spacePostId]) === [] && !Reasons::forPage($c, [$spacePostId]),
+    'Custom space restriction denies additional display and reason');
+check(result($c, $ids) === [$id, $nid], 'Custom space restriction does not deny profile recommendations');
+\yii\base\Event::off($spaceQueryClass, $spaceVisibilityEvent, $restrictSpace);
+check(result($c, [$spacePostId]) === [$spacePostId], 'Removing space restriction restores authorized recommendation');
+\yii\base\Event::off($spaceQueryClass, $spaceVisibilityEvent, $directoryOnly);
 if ($fixture = getenv('HUMHUB_TEST_HTTP_FIXTURE')) {
     $password = new \humhub\modules\user\models\Password(['user_id' => $c->id]);
     $pw = bin2hex(random_bytes(18));

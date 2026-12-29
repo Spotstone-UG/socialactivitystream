@@ -50,8 +50,10 @@ final class Reasons
             $people = array_values($people);
             if (count($people) === 1) {
                 $p = $people[0];
-                $msg = isset($p['like'], $p['comment']) ? '{name} reacted to and commented on this post.'
-                    : (isset($p['comment']) ? '{name} commented on this post.' : '{name} liked this post.');
+                $reacted = isset($p['reaction']) || isset($p['like']);
+                $msg = $reacted && isset($p['comment']) ? '{name} reacted to and commented on this post.'
+                    : (isset($p['comment']) ? '{name} commented on this post.'
+                        : (isset($p['reaction']) ? '{name} reacted to this post.' : '{name} liked this post.'));
                 $reasons[$id] = Yii::t('SocialactivitystreamModule.base', $msg, ['name' => $p['name']]);
             } elseif (count($people) === 2) {
                 $reasons[$id] = Yii::t('SocialactivitystreamModule.base', '{first} and {second} interacted with this post.', ['first' => $people[0]['name'], 'second' => $people[1]['name']]);

@@ -88,6 +88,32 @@ final class ActivityQuery
         return null;
     }
 
+    /** Conversations 1.22.5 stores both legacy and modern content reactions
+     * by model class + ORIGINAL RECORD primary key, not HumHub content.id.
+     * Its older post_emoji_reaction table was copied during migration, so do not
+     * read it: removed reactions could otherwise reappear from stale rows.
+     */
+    private static function withEmojiReactions(Query $native, array $network, ?array $contentIds): Query
+    {
+        if (!Yii::$app->hasModule('conversations')) {
+            return $native;
+        }
+        $table = Yii::$app->db->getTableSchema('content_emoji_reaction');
+        if (!$table || array_diff(['content_model', 'content_id', 'user_id', 'emoji', 'created_at'], array_keys($table->columns))) {
+            return $native;
+        }
+        $emoji = (new Query())->select(['content_id' => 'origin.id', 'actor_id' => 'reaction.user_id',
+            'activity_at' => 'reaction.created_at', 'kind' => new Expression("'reaction'")])
+            ->from(['reaction' => 'content_emoji_reaction'])
+            ->innerJoin(['origin' => 'content'], 'origin.object_model = reaction.content_model AND origin.object_id = reaction.content_id')
+            ->where(['in', 'reaction.user_id', $network])
+            ->andWhere(['in', 'origin.object_model', self::contentTypes()]);
+        if ($contentIds !== null) {
+            $emoji->andWhere(['in', 'origin.id', $contentIds]);
+        }
+        return $native->union($emoji, true);
+    }
+
     public static function interactions(User $viewer, ?array $contentIds = null): Query
     {
         // Resolve the current network once and use existing actor indices.
@@ -106,7 +132,7 @@ final class ActivityQuery
                 $like->andWhere(['in', 'content_id', $contentIds]);
                 $comment->andWhere(['in', 'content_id', $contentIds]);
             }
-            return $like->union($comment, true);
+            return self::withEmojiReactions($like->union($comment, true), $network, $contentIds);
         }
 
         // HumHub 1.18 stores the source model and primary key rather than content.id.
@@ -136,7 +162,7 @@ final class ActivityQuery
         if ($contentIds !== null) {
             $reply->andWhere(['in', 'origin.id', $contentIds]);
         }
-        return $direct('like', 'like')->union($direct('comment', 'comment'), true)->union($reply, true);
+        return self::withEmojiReactions($direct('like', 'like')->union($direct('comment', 'comment'), true)->union($reply, true), $network, $contentIds);
     }
 
     /**

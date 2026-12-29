@@ -10,7 +10,11 @@ $loader = require $protected . '/vendor/autoload.php';
 $loader->addClassMap(['humhub\\services\\BootstrapService' => $protected . '/humhub/services/BootstrapService.php']);
 require $protected . '/vendor/yiisoft/yii2/Yii.php';
 Yii::setAlias('@humhub', $protected . '/humhub');
-$app = new humhub\components\console\Application((new humhub\services\BootstrapService())->getConfig('console'));
+// The Conversations web-facing reaction service calls Application::getUser().
+// The console application has the same user component but no web getter.
+$app = new class((new humhub\services\BootstrapService())->getConfig('console')) extends humhub\components\console\Application {
+    public function getUser() { return $this->get('user'); }
+};
 
 use community\socialactivitystream\components\ActivityQuery;
 use community\socialactivitystream\components\Reasons;
@@ -286,6 +290,93 @@ check(result($c, $ids) === [$id, $nid], 'Custom space restriction does not deny 
 \yii\base\Event::off($spaceQueryClass, $spaceVisibilityEvent, $restrictSpace);
 check(result($c, [$spacePostId]) === [$spacePostId], 'Removing space restriction restores authorized recommendation');
 \yii\base\Event::off($spaceQueryClass, $spaceVisibilityEvent, $directoryOnly);
+// Optional integration with the actual Conversations 1.22.5 reaction service.
+// Install/enable that module in the disposable HumHub before running these tests.
+if ($app->hasModule('conversations')) {
+    $reactions = new \humhub\modules\conversations\services\ContentEmojiReactionService();
+    $emojiClass = \humhub\modules\conversations\models\ContentEmojiReaction::class;
+    $ep = post($a, $a, 'Emoji-only original', '2026-01-01 10:00:00');
+    $eid = (int)$ep->content->id;
+    check(result($c, [$eid]) === [], 'Emoji fixture initially not distributed');
+    identity($x);
+    $reactions->toggle($ep, $x, '💜');
+    check(result($c, [$eid]) === [], 'Unrelated emoji actor does not distribute');
+    identity($b);
+    $reactions->toggle($ep, $b, '💜');
+    $emojiClass::updateAll(['created_at' => '2026-01-06 10:00:00'], ['content_model' => Post::class, 'content_id' => $ep->id, 'user_id' => $b->id]);
+    check(result($c, [$eid, $nid]) === [$eid, $nid], 'Real Conversations emoji reaction distributes original and orders by activity');
+    check(result($c, [$eid, $nid], Stream::SORT_CREATED_AT, $eid) === [$nid], 'Emoji activity participates in keyset pagination');
+    check(Reasons::forPage($c, [$eid])[$eid] === Yii::t('SocialactivitystreamModule.base', '{name} reacted to this post.', ['name' => $b->displayName]),
+        'Emoji reason describes a reaction rather than a native like');
+    identity($b);
+    $reactions->toggle($ep, $b, '👍');
+    check(result($c, [$eid]) === [$eid] && count(Reasons::forPage($c, [$eid])) === 1,
+        'Multiple emoji reactions on same original deduplicated');
+    $ec = comment($ep, $b, '2026-01-06 11:00:00');
+    identity($c);
+    check(Reasons::forPage($c, [$eid])[$eid] === Yii::t('SocialactivitystreamModule.base', '{name} reacted to and commented on this post.', ['name' => $b->displayName]),
+        'Emoji and comment produce combined reason');
+    $ec->delete();
+    $b->unfollow($c);
+    check(result($c, [$eid]) === [] && !Reasons::forPage($c, [$eid]), 'Unfollow removes emoji recommendation and reason');
+    $b->follow($c, false);
+    Content::updateAll(['visibility' => Content::VISIBILITY_PRIVATE], ['id' => $eid]);
+    check(result($c, [$eid]) === [] && !Reasons::forPage($c, [$eid]), 'Emoji cannot expose private original');
+    Content::updateAll(['visibility' => Content::VISIBILITY_PUBLIC], ['id' => $eid]);
+    $ep->content->refresh();
+    // Disabling Chats must stop reading its persisted reactions.
+    $conversationsModule = $app->getModule('conversations');
+    $app->setModule('conversations', null);
+    check(!ActivityQuery::interactions($c, [$eid])->exists(), 'Disabled Conversations does not distribute retained emoji rows');
+    $app->setModule('conversations', $conversationsModule);
+    // Older table remains after the migration, even if a migrated reaction was removed.
+    $old = new \humhub\modules\conversations\models\PostEmojiReaction([
+        'post_id' => $ep->id, 'user_id' => $b->id, 'emoji' => '💜', 'created_at' => '2026-01-01 10:00:00']);
+    check($old->save(), 'Obsolete post reaction row fixture');
+    identity($b);
+    $reactions->toggle($ep, $b, '💜');
+    check(result($c, [$eid]) === [$eid], 'Removing one of several emoji reactions preserves remaining reaction');
+    identity($b);
+    $reactions->toggle($ep, $b, '👍');
+    check(result($c, [$eid]) === [] && !Reasons::forPage($c, [$eid]), 'Last emoji removed; stale migrated table cannot resurrect recommendation');
+    // Reacting to a comment is not a direct reaction to its original.
+    $ec = comment($ep, $x, '2026-01-06 11:00:00');
+    identity($b);
+    if (\humhub\modules\conversations\widgets\ContentEmojiReactionLink::supports($ec)) {
+        $reactions->toggle($ec, $b, '💜');
+    } else {
+        // Legacy LikeLink may not support comment reactions depending on config.
+        $emojiClass::getDb()->createCommand()->insert($emojiClass::tableName(), [
+            'content_model' => Comment::class, 'content_id' => $ec->id, 'user_id' => $b->id, 'emoji' => '💜',
+            'created_at' => '2026-01-06 10:00:00'])->execute();
+    }
+    check(result($c, [$eid]) === [] && !Reasons::forPage($c, [$eid]), 'Emoji on comment is not a reaction on original');
+    $old->delete();
+    if (isset($mid)) {
+        // Use the real PeerTube record and actual Conversations storage; no native Like.
+        $ml->delete();
+        $media->refresh();
+        $media->content->refresh();
+        identity($b);
+        $reactions->toggle($media, $b, '💜');
+        \yii\base\Event::on($spaceQueryClass, $spaceVisibilityEvent, $directoryOnly);
+        check($read() === [$mid] && isset(Reasons::forPage($c, [$mid])[$mid]),
+            'Real PeerTube emoji alone propagates with directory-only governance hook');
+        $mediaClass::updateAll(['stream_scheduled_at' => time()+3600, 'publish_to_stream' => 0], ['id' => $media->id]);
+        check($read() === [] && !Reasons::forPage($c, [$mid]), 'Scheduled video not propagated by emoji');
+        $mediaClass::updateAll(['stream_scheduled_at' => null, 'publish_to_stream' => 0], ['id' => $media->id]);
+        check($read() === [] && !Reasons::forPage($c, [$mid]), 'Mediathek-only video not propagated by emoji');
+        $mediaClass::updateAll(['stream_scheduled_at' => null, 'publish_to_stream' => 1], ['id' => $media->id]);
+        $media->refresh();
+        identity($b);
+        $reactions->toggle($media, $b, '💜');
+        check($read() === [] && !Reasons::forPage($c, [$mid]), 'Removing last PeerTube emoji removes extra display');
+        identity($b);
+        $reactions->toggle($media, $b, '💜');
+        \yii\base\Event::off($spaceQueryClass, $spaceVisibilityEvent, $directoryOnly);
+        check($read() === [$mid], 'PeerTube emoji restored for actual HTTP test');
+    }
+}
 if ($fixture = getenv('HUMHUB_TEST_HTTP_FIXTURE')) {
     $password = new \humhub\modules\user\models\Password(['user_id' => $c->id]);
     $pw = bin2hex(random_bytes(18));

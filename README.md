@@ -1,4 +1,4 @@
-# Social Activity Stream – MVP 1.0.4
+# Social Activity Stream – MVP 1.0.5
 
 Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende persönliche Dashboard-Stream zeigt zusätzlich zugängliche Originalbeiträge, auf die Freund:innen oder Personen, denen man folgt, reagiert haben oder die sie kommentiert haben. Profil- und Space-Streams bleiben unverändert.
 
@@ -6,7 +6,7 @@ Eigenständiges HumHub-Modul für **HumHub 1.18.6 und 1.19.6**. Der bestehende p
 
 1. Testinstallation beziehungsweise Backup von HumHub vorbereiten. Dieses Modul wurde mit HumHub 1.18.6 und 1.19.6 getestet. Andere Zwischenversionen wurden nicht separat getestet.
 2. ZIP entpacken. Den enthaltenen Ordner `socialactivitystream` nach `protected/modules/` innerhalb der HumHub-Installation kopieren. Die Datei `protected/modules/socialactivitystream/module.json` muss direkt auf dieser Ebene liegen.
-3. Bei einem Update der Version 1.0.1, 1.0.2 oder 1.0.3 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
+3. Bei einem Update der Version 1.0.1 bis 1.0.4 zunächst das Modul deaktivieren, die Dateien ersetzen und den HumHub-Cache leeren (z. B. aus `protected` mit `php yii cache/flush-all`). In der HumHub-Administration unter Module das Modul **Social Activity Stream** aktivieren. Alternativ aus dem HumHub-Ordner `protected` mit dem PHP-Benutzer der Installation:
    ```sh
    php yii module/enable socialactivitystream
    ```
@@ -17,7 +17,7 @@ Es gibt keine eigene Datenbankmigration, keine separate Stream-Ansicht und keine
 ## Verhalten
 
 - Follower werden in der Richtung **Empfänger folgt interagierender Person** berücksichtigt; bestätigte Freundschaften zusätzlich.
-- Native Likes direkt am Original und Kommentare einschließlich Antworten zählen. Likes an Kommentaren werden nicht als Like am Original interpretiert. Ein Lesen, Scrollen oder erneutes Anzeigen ist keine Interaktion.
+- Native Likes und Emoji-Reaktionen aus Conversations 1.22.5 direkt am Original sowie Kommentare einschließlich Antworten zählen. Likes und Emoji-Reaktionen an Kommentaren werden nicht als Reaktion am Original interpretiert. Ein Lesen, Scrollen oder erneutes Anzeigen ist keine Interaktion.
 - Es wird der Original-Datensatz mit Original-ID, ursprünglichem Datum, Standard-Widget und Standard-Interaktionsmöglichkeiten verwendet. Mehrere Interaktionen ergeben einen gemeinsamen Grund und keine Duplikate.
 - Der neueste relevante Interaktionszeitpunkt kann den Beitrag weiter nach oben befördern. Die gewählte native Sortierung (Erstellung oder Aktualisierung) bleibt die Basis; die zusätzliche Zeit ist nur eine Abfrageprojektion.
 - Der Grund oberhalb des Beitrags wird mit der aktuellen Seite geladen; Deutsch und Englisch sind enthalten.
@@ -43,6 +43,13 @@ Die zusätzliche Auswahl ist für die überprüften Typen `Post` (HumHub) und �
 - `Reasons.php`: seitenweise gebündelte Anzeigegründe; HTML wird in das native Stream-Widget eingefügt und nicht als zusätzlicher Beitrag.
 
 Die SQL-Projektion verwendet vorhandene Indizes, ohne eine Fan-out-Tabelle zu füllen. Die 1.0.1 reduziert die Cursor-Abfrage auf die einzelne Anker-ID und aggregiert relevante Interaktionen vor den Inhalts-Zugriffschecks. Ein synthetischer Lasttest ist nachstehend dokumentiert. Wie bei einer dynamischen nativen Zeitsortierung kann eine Interaktion zwischen zwei Seiten die Reihenfolge verschieben; HumHub ersetzt bereits geladene Einträge mit gleicher Content-ID.
+
+## Änderungen in 1.0.5
+
+- Optionale Integration mit Conversations (Chats) 1.22.5: Dessen verallgemeinerte Emoji-Reaktionen werden aus `content_emoji_reaction` gelesen, wenn das Modul aktiv und das erwartete Schema vorhanden ist. Die Zuordnung verwendet Modellklasse und Objekt-Primärschlüssel; die Content-ID wird über die native Content-Tabelle ermittelt. Das gilt für beide unterstützten HumHub-Versionen.
+- Nur die bereits geprüften Original-Inhaltstypen, bestehende Netzwerke und aktuelle Zugriffsrechte werden berücksichtigt. Mehrere Emojis werden zusammengefasst; der Hinweis lautet bei einem Emoji neutral „hat auf diesen Beitrag reagiert“.
+- Die alte Tabelle `post_emoji_reaction` wird nicht gelesen, da sie nach der Migration veraltete Reaktionen enthalten kann. Keine Integration von Chat-Nachrichten, keine Änderungen an Originalinhalten oder PeerTube-Sichtbarkeit, keine eigenen Datenbankmigrationen.
+- Mit installiertem Conversations 1.22.5 und PeerTube bestanden 88 Integrationsprüfungen für HumHub 1.18.6, 83 für 1.19.6 und 14 HTTP-Prüfungen zur Identitätsübernahme einschließlich eines PeerTube-Videos mit ausschließlich Emoji-Reaktion. Der Governance-Verzeichnis-Hook wurde im Integrationstest nachgebildet. Keine Produktivinstallation.
 
 ## Änderungen in 1.0.4
 
@@ -72,6 +79,8 @@ export HUMHUB_TEST_DISPOSABLE=1
 export HUMHUB_TEST_ROOT=/pfad/zur/testinstallation
 php /pfad/zum/modul/tests/integration.php
 ```
+
+Für die zusätzlichen Emoji-Reaktionstests Conversations 1.22.5 vorab in der Testinstallation installieren und aktivieren; für die PeerTube-Fälle das Community-Mediathek-Modul ebenfalls aktivieren. Die Testdatenbankverbindung muss Emojis unterstützen (`utf8mb4`).
 
 Optional: HTTP-Test im lokalen Testserver (Python 3, requests und beautifulsoup4):
 
